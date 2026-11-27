@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>Visual Schedule Clock Builder</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#f1f5f9;display:flex;height:100vh;color:#0f172a}
+.side{width:420px;background:#fff;border-right:1px solid #cbd5e1;padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.box{border:1px solid #cbd5e1;border-radius:8px;padding:10px;background:#f8fafc;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{padding:6px 10px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;font-weight:600;cursor:pointer;font-size:12px}
+button.act{background:#2563eb;color:#fff;border-color:#2563eb}
+button.dl{background:#0f172a;color:#fff;padding:10px;font-size:14px}
+input,select{padding:5px;border:1px solid #cbd5e1;border-radius:5px;font-size:12px}
+input[type=color]{width:32px;height:28px;padding:0;border:none;cursor:pointer}
+.card{background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:8px;display:flex;flex-direction:column;gap:6px}
+.top{display:grid;grid-template-columns:50px 10px 50px 1fr 30px 24px;gap:4px;align-items:center}
+.sub{display:flex;gap:6px;align-items:center;font-size:11px;color:#475569}
+.main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:20px}
+canvas{background:#fff;border-radius:8px;box-shadow:0 8px 20px rgba(0,0,0,.12);cursor:grab}
+canvas:active{cursor:grabbing}
+</style></head><body>
+<div class="side"><h2 style="margin:0;font-size:17px">Visual Schedule Clock Builder</h2>
+<div class="box"><b>1. Face Style &amp; Visibility</b><div class="row">
+<button id="bCirc" style="flex:1" onclick="setMode(0)">Circular Dial</button>
+<button id="bFull" class="act" style="flex:1" onclick="setMode(1)">Full-Screen (800x480)</button></div>
+<div class="row" style="justify-content:space-between">
+<label style="font-size:12px"><input type="checkbox" id="face" checked onchange="draw()"> Show clock face</label>
+<label style="font-size:12px"><input type="checkbox" id="hands" onchange="draw()"> Preview hands</label>
+<button onclick="resetPos()">Reset Positions</button></div></div>
+<div class="box"><b>2. Preset &amp; Header Title</b>
+<select id="preset" onchange="loadP(this.value)">
+<option value="school_am">School AM</option><option value="school_pm">School PM</option>
+<option value="weekend_am">Weekend AM</option><option value="weekend_pm">Weekend PM</option>
+<option value="holiday_am">Holiday AM</option><option value="holiday_pm">Holiday PM</option></select>
+<div class="row"><input id="ttl" style="flex:1" value="SCHOOL AM" oninput="draw()"><input type="color" id="bgc" value="#f8fafc" onchange="draw()"></div></div>
+<div class="box"><div class="row" style="justify-content:space-between"><b>3. Time Blocks (Image Pan/Zoom + Labels)</b><button onclick="addS()">+ Add Block</button></div>
+<div id="list" style="display:flex;flex-direction:column;gap:8px"></div></div>
+<div class="row">
+<button style="flex:1" onclick="saveJSON()">Save Project (.json)</button>
+<button style="flex:1" onclick="document.getElementById('loadFile').click()">Load Project (.json)</button>
+<input type="file" id="loadFile" accept=".json" style="display:none" onchange="loadJSON(this)">
+</div>
+<button class="dl" onclick="dl()">Download 800x480 PNG</button></div>
+<div class="main"><canvas id="c" width="800" height="480"></canvas>
+<div style="font-size:12px;color:#475569;text-align:center">Drag any <b>label</b> to move it. Drag inside any <b>wedge image</b> to pan it, or scroll wheel / slider to zoom.</div></div>
+<script>
+const c=document.getElementById("c"),ctx=c.getContext("2d");
+let full=1,dragMode=0,dragIdx=-1,dx=0,dy=0,boxes=[];
+const P={
+  school_am:{t:"SCHOOL AM",s:[{a:6.5,b:7,l:"Wake & Dress",c:"#fde68a"},{a:7,b:7.5,l:"Breakfast",c:"#fed7aa"},{a:7.5,b:8,l:"Brush & Pack",c:"#bae6fd"},{a:8,b:8.5,l:"Bus / School",c:"#bbf7d0"},{a:8.5,b:12,l:"At School",c:"#e2e8f0"}]},
+  school_pm:{t:"SCHOOL PM",s:[{a:3,b:4,l:"Snack & Play",c:"#bae6fd"},{a:4,b:5,l:"Homework",c:"#ddd6fe"},{a:5,b:6,l:"Free Time",c:"#bbf7d0"},{a:6,b:7,l:"Dinner",c:"#fed7aa"},{a:7,b:8,l:"Bath & Read",c:"#fbcfe8"},{a:8,b:12,l:"Bedtime",c:"#cbd5e1"}]},
+  weekend_am:{t:"WEEKEND AM",s:[{a:7,b:8,l:"Wake & Cozy",c:"#fde68a"},{a:8,b:9,l:"Breakfast",c:"#fed7aa"},{a:9,b:11,l:"Play / Outing",c:"#bbf7d0"},{a:11,b:12,l:"Tidy & Lunch",c:"#bae6fd"}]},
+  weekend_pm:{t:"WEEKEND PM",s:[{a:12,b:1,l:"Lunch",c:"#fed7aa"},{a:1,b:3.5,l:"Quiet / Play",c:"#ddd6fe"},{a:3.5,b:6,l:"Family Time",c:"#bbf7d0"},{a:6,b:7,l:"Dinner",c:"#fde68a"},{a:7,b:8.5,l:"Movie / Read",c:"#fbcfe8"},{a:8.5,b:12,l:"Bedtime",c:"#cbd5e1"}]},
+  holiday_am:{t:"HOLIDAY AM",s:[{a:7,b:8.5,l:"Sleep In",c:"#fde68a"},{a:8.5,b:9.5,l:"Breakfast",c:"#fed7aa"},{a:9.5,b:12,l:"Holiday Fun",c:"#fecaca"}]},
+  holiday_pm:{t:"HOLIDAY PM",s:[{a:12,b:1.5,l:"Lunch",c:"#fed7aa"},{a:1.5,b:5.5,l:"Activities",c:"#bbf7d0"},{a:5.5,b:7,l:"Dinner",c:"#fde68a"},{a:7,b:8.5,l:"Stories",c:"#fbcfe8"},{a:8.5,b:12,l:"Bedtime",c:"#cbd5e1"}]}
+};
+let S=JSON.parse(JSON.stringify(P.school_am.s));
+function setMode(m){full=m;bCirc.className=m?"":"act";bFull.className=m?"act":"";draw();}
+function loadP(k){ttl.value=P[k].t;S=JSON.parse(JSON.stringify(P[k].s));ui();draw();}
+function addS(){S.push({a:1,b:2,l:"Activity",c:"#bae6fd"});ui();draw();}
+function delS(i){S.splice(i,1);ui();draw();}
+function resetPos(){S.forEach(s=>{delete s.lx;delete s.ly;s.ix=0;s.iy=0;s.iz=1;});ui();draw();}
+function upImg(i,el){if(!el.files||!el.files[0])return;const r=new FileReader();r.onload=e=>{const im=new Image();im.onload=()=>{S[i].img=im;S[i].ix=0;S[i].iy=0;S[i].iz=1;ui();draw();};im.src=e.target.result;};r.readAsDataURL(el.files[0]);}
+function clrImg(i){delete S[i].img;delete S[i].ix;delete S[i].iy;delete S[i].iz;ui();draw();}
+function ui(){
+  list.innerHTML="";
+  S.forEach((s,i)=>{
+    const d=document.createElement("div");d.className="card";
+    let imgCtrl=s.img?`<div class="sub"><span>Zoom:</span><input type="range" min="0.4" max="3" step="0.05" value="${s.iz||1}" style="flex:1" oninput="S[${i}].iz=+this.value;draw()"><button onclick="S[${i}].ix=0;S[${i}].iy=0;S[${i}].iz=1;ui();draw()">0</button><button onclick="clrImg(${i})">x</button></div>`:"";
+    d.innerHTML=`<div class="top"><input type="number" step=".25" value="${s.a}" onchange="S[${i}].a=+this.value;draw()"><span>-</span><input type="number" step=".25" value="${s.b}" onchange="S[${i}].b=+this.value;draw()"><input value="${s.l}" oninput="S[${i}].l=this.value;draw()"><input type="color" value="${s.c}" onchange="S[${i}].c=this.value;draw()"><button onclick="delS(${i})" style="color:#dc2626">x</button></div><div class="sub"><span>Bg Image:</span><input type="file" accept="image/*" style="flex:1;padding:2px" onchange="upImg(${i},this)"></div>${imgCtrl}`;
+    list.appendChild(d);
+  });
+}
+const ang=h=>((h%12)*30-90)*Math.PI/180;
+function draw(){
+  const cx=400,cy=240,R=228,wR=full?480:R,nR=full?195:185;boxes=[];
+  ctx.fillStyle=bgc.value;ctx.fillRect(0,0,800,480);
+  ctx.save();if(!full){ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);ctx.clip();}
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,800,480);
+  S.forEach(s=>{
+    let a1=ang(s.a),a2=ang(s.b);if(a2<=a1)a2+=Math.PI*2;
+    ctx.save();ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,wR,a1,a2);ctx.closePath();ctx.fillStyle=s.c;ctx.fill();
+    if(s.img){
+      ctx.clip();
+      let m=(a1+a2)/2,ir=full?240:120,ix=cx+Math.cos(m)*ir+(s.ix||0),iy=cy+Math.sin(m)*ir+(s.iy||0),sz=(full?360:240)*(s.iz||1),sc=Math.max(sz/s.img.width,sz/s.img.height);
+      ctx.drawImage(s.img,ix-(s.img.width*sc)/2,iy-(s.img.height*sc)/2,s.img.width*sc,s.img.height*sc);
+    }
+    ctx.restore();
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,wR,a1,a2);ctx.closePath();ctx.lineWidth=2;ctx.strokeStyle="#fff";ctx.stroke();
+  });
+  if(face.checked){
+    let tO=full?224:R;
+    if(full){ctx.beginPath();ctx.arc(cx,cy,tO,0,Math.PI*2);ctx.lineWidth=2;ctx.strokeStyle="rgba(15,23,42,.18)";ctx.stroke();}
+    for(let i=0;i<60;i++){let a=i*6*Math.PI/180,h=i%5==0;ctx.beginPath();ctx.moveTo(cx+Math.cos(a)*(tO-(h?16:8)),cy+Math.sin(a)*(tO-(h?16:8)));ctx.lineTo(cx+Math.cos(a)*(tO-2),cy+Math.sin(a)*(tO-2));ctx.lineWidth=h?3.5:1.5;ctx.strokeStyle=h?"#0f172a":"rgba(15,23,42,.45)";ctx.stroke();}
+    ctx.fillStyle="#0f172a";ctx.font="800 25px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+    for(let h=1;h<=12;h++){let a=ang(h);ctx.fillText(h,cx+Math.cos(a)*nR,cy+Math.sin(a)*nR);}
+  }
+  ctx.restore();
+  if(!full&&face.checked){ctx.beginPath();ctx.arc(cx,cy,R,0,Math.PI*2);ctx.lineWidth=5;ctx.strokeStyle="#0f172a";ctx.stroke();}
+  S.forEach((s,i)=>{
+    if(!s.l)return;
+    let a1=ang(s.a),a2=ang(s.b);if(a2<=a1)a2+=Math.PI*2;
+    let m=(a1+a2)/2,r=full?Math.min(275,Math.abs(Math.cos(m))>.01?320/Math.abs(Math.cos(m)):999,Math.abs(Math.sin(m))>.01?195/Math.abs(Math.sin(m)):999):122;
+    let lx=s.lx!==undefined?s.lx:cx+Math.cos(m)*r,ly=s.ly!==undefined?s.ly:cy+Math.sin(m)*r;
+    ctx.font="700 14px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+    let w=ctx.measureText(s.l).width+16,h=26;
+    if(full||s.img){ctx.fillStyle="rgba(255,255,255,.9)";ctx.fillRect(lx-w/2,ly-h/2,w,h);ctx.strokeStyle="rgba(15,23,42,.15)";ctx.lineWidth=1;ctx.strokeRect(lx-w/2,ly-h/2,w,h);}
+    ctx.fillStyle="#0f172a";ctx.fillText(s.l,lx,ly);
+    boxes.push({i,x:lx-w/2,y:ly-h/2,w,h,lx,ly});
+  });
+  if(ttl.value){ctx.font="800 14px system-ui";let w=ctx.measureText(ttl.value).width+24;ctx.fillStyle="#0f172a";ctx.fillRect(14,14,w,28);ctx.fillStyle="#fff";ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(ttl.value,26,28);}
+  if(hands.checked){
+    [[ang(10.17),115,10,"#0f172a"],[ang(2),165,6,"#334155"]].forEach((item)=>{let a=item[0],l=item[1],w=item[2],col=item[3];ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(a)*l,cy+Math.sin(a)*l);ctx.lineWidth=w;ctx.lineCap="round";ctx.strokeStyle=col;ctx.stroke();});
+    ctx.beginPath();ctx.arc(cx,cy,10,0,Math.PI*2);ctx.fill();
+  }
+  try{localStorage.setItem("clock_builder_autosave",JSON.stringify(exportState()));}catch(e){}
+}
+function hitW(mx,my){
+  let vx=mx-400,vy=my-240,d=Math.hypot(vx,vy),pa=Math.atan2(vy,vx),wR=full?480:228;
+  if(pa<-Math.PI/2)pa+=Math.PI*2;
+  for(let i=S.length-1;i>=0;i--){if(!S[i].img)continue;let a1=ang(S[i].a),a2=ang(S[i].b);if(a2<=a1)a2+=Math.PI*2;if(d<=wR&&pa>=a1&&pa<=a2)return i;}
+  return -1;
+}
+c.onmousedown=e=>{
+  const r=c.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
+  for(let k=boxes.length-1;k>=0;k--){let b=boxes[k];if(mx>=b.x&&mx<=b.x+b.w&&my>=b.y&&my<=b.y+b.h){dragMode=1;dragIdx=b.i;dx=mx-b.lx;dy=my-b.ly;return;}}
+  let wi=hitW(mx,my);if(wi>=0){dragMode=2;dragIdx=wi;dx=mx-(S[wi].ix||0);dy=my-(S[wi].iy||0);}
+};
+window.onmousemove=e=>{
+  if(dragIdx<0)return;const r=c.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
+  if(dragMode==1){S[dragIdx].lx=mx-dx;S[dragIdx].ly=my-dy;}else{S[dragIdx].ix=mx-dx;S[dragIdx].iy=my-dy;}draw();
+};
+window.onmouseup=()=>{dragIdx=-1;dragMode=0;};
+c.onwheel=e=>{
+  const r=c.getBoundingClientRect(),wi=hitW(e.clientX-r.left,e.clientY-r.top);
+  if(wi>=0){e.preventDefault();S[wi].iz=Math.min(3,Math.max(0.4,(S[wi].iz||1)+(e.deltaY<0?0.08:-0.08)));ui();draw();}
+};
+function exportState(){
+  return {
+    preset:preset.value,title:ttl.value,bg:bgc.value,full:full,face:face.checked,hands:hands.checked,
+    slices:S.map(x=>{let o={a:x.a,b:x.b,l:x.l,c:x.c,lx:x.lx,ly:x.ly,ix:x.ix||0,iy:x.iy||0,iz:x.iz||1};if(x.img&&x.img.src)o.imgSrc=x.img.src;return o;})
+  };
+}
+function applyState(st){
+  if(!st||!st.slices)return;
+  if(st.preset)preset.value=st.preset;
+  if(st.title!==undefined)ttl.value=st.title;
+  if(st.bg)bgc.value=st.bg;
+  if(st.face!==undefined)face.checked=st.face;
+  if(st.hands!==undefined)hands.checked=st.hands;
+  full=st.full!==undefined?st.full:1;
+  bCirc.className=full?"":"act";bFull.className=full?"act":"";
+  S=st.slices.map(x=>{
+    let o={a:x.a,b:x.b,l:x.l,c:x.c,ix:x.ix||0,iy:x.iy||0,iz:x.iz||1};
+    if(x.lx!==undefined)o.lx=x.lx;
+    if(x.ly!==undefined)o.ly=x.ly;
+    if(x.imgSrc){let im=new Image();im.onload=()=>{o.img=im;ui();draw();};im.src=x.imgSrc;}
+    return o;
+  });
+  ui();draw();
+}
+function saveJSON(){
+  const blob=new Blob([JSON.stringify(exportState(),null,2)],{type:"application/json"});
+  const a=document.createElement("a");a.download=(preset.value||"schedule")+".json";a.href=URL.createObjectURL(blob);a.click();
+}
+function loadJSON(el){
+  if(!el.files||!el.files[0])return;
+  const r=new FileReader();
+  r.onload=e=>{try{applyState(JSON.parse(e.target.result));}catch(err){alert("Invalid preset JSON file.");}};
+  r.readAsText(el.files[0]);el.value="";
+}
+function dl(){let a=document.createElement("a");a.download=preset.value+".png";a.href=c.toDataURL();a.click();}
+ui();draw();
+try{const saved=localStorage.getItem("clock_builder_autosave");if(saved)applyState(JSON.parse(saved));}catch(e){}
+</script></body></html>
